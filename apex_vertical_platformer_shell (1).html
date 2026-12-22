@@ -1,0 +1,771 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#FAF9F6">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="APEX">
+  <title>APEX</title>
+  <style>
+    /* Design tokens & seasonal palette variables */
+    :root {
+      --bg: #FAF9F6;
+      --ink: #1A1A1A;
+      --slate: #7A7A82;
+      --accent: #FF5A36;
+      --accent-soft: rgba(255, 90, 54, 0.14);
+      --accent-border: rgba(255, 90, 54, 0.34);
+      --enemy: #D92D20;
+      --surface: #FFFFFF;
+      --border: rgba(26, 26, 26, 0.14);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #EFECE6;
+      color: var(--ink);
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      overscroll-behavior: none;
+      touch-action: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* Full-viewport container for native 1:1 canvas & UI framing */
+    #app-shell {
+      position: relative;
+      width: 100vw;
+      height: 100dvh;
+      max-width: 100%;
+      max-height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+    }
+
+    #gameCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+
+    /* Minimal Top HUD */
+    #hud {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      padding: max(14px, env(safe-area-inset-top)) 16px 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      pointer-events: none;
+      z-index: 10;
+      transition: opacity 0.2s;
+    }
+    #hud.hidden { opacity: 0; }
+    .hud-row { display: flex; align-items: center; justify-content: space-between; }
+    .hud-score { font-size: 24px; font-weight: 800; letter-spacing: -0.04em; color: var(--ink); }
+    .hud-meta { display: flex; align-items: center; gap: 6px; }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 9px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 11px;
+      font-weight: 800;
+      color: var(--ink);
+    }
+    .pill.accent { color: var(--accent); border-color: var(--accent-border); background: var(--accent-soft); }
+    .pill.recharging { color: var(--slate); border-style: dashed; }
+
+    .icon-btn {
+      pointer-events: auto;
+      width: 32px;
+      height: 32px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+
+    .xp-track { width: 100%; height: 4px; border-radius: 999px; background: var(--border); overflow: hidden; }
+    .xp-fill { height: 100%; width: 0%; background: var(--accent); border-radius: 999px; transition: width 0.2s; }
+
+    .hud-sub {
+      display: flex;
+      justify-content: space-between;
+      font-size: 10px;
+      font-weight: 800;
+      color: var(--slate);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    #boss-hud {
+      display: none;
+      flex-direction: column;
+      gap: 4px;
+      padding: 6px 10px;
+      border-radius: 12px;
+      background: var(--surface);
+      border: 1px solid rgba(217, 45, 32, 0.3);
+    }
+    #boss-hud.active { display: flex; }
+    .boss-hud-top { display: flex; justify-content: space-between; font-size: 10px; font-weight: 900; color: var(--enemy); letter-spacing: 0.05em; }
+    .boss-hp-track { width: 100%; height: 6px; border-radius: 999px; background: rgba(217, 45, 32, 0.15); overflow: hidden; }
+    .boss-hp-fill { height: 100%; width: 100%; background: var(--enemy); transition: width 0.12s; }
+
+    /* Toast Notification */
+    #toast {
+      position: absolute;
+      top: 94px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-10px);
+      background: var(--ink);
+      color: var(--bg);
+      font-size: 11px;
+      font-weight: 800;
+      padding: 7px 14px;
+      border-radius: 999px;
+      z-index: 60;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s, transform 0.2s;
+      white-space: nowrap;
+    }
+    #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    /* Menu & Modal Overlays */
+    .overlay {
+      position: absolute;
+      inset: 0;
+      background: color-mix(in srgb, var(--bg) 95%, transparent);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      display: flex;
+      flex-direction: column;
+      padding: max(16px, env(safe-area-inset-top)) 16px max(12px, env(safe-area-inset-bottom));
+      z-index: 20;
+      transition: opacity 0.2s;
+    }
+    .overlay.hidden { opacity: 0; pointer-events: none; }
+
+    .tab-pane {
+      flex: 1;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      overflow-y: auto;
+      width: 100%;
+      padding-bottom: 6px;
+    }
+    .tab-pane.active { display: flex; }
+    .tab-pane.top-align { justify-content: flex-start; padding-top: 4px; }
+
+    .pane-header { width: 100%; display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+    .pane-title { font-size: 22px; font-weight: 900; letter-spacing: -0.04em; color: var(--ink); }
+
+    .bank-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 12px;
+      font-weight: 800;
+    }
+
+    .brand-mark { width: 44px; height: 44px; margin-bottom: 4px; display: flex; align-items: center; justify-content: center; }
+    h1 { font-size: 34px; font-weight: 900; letter-spacing: -0.05em; line-height: 1; color: var(--ink); }
+    .subtitle { font-size: 11px; color: var(--slate); margin-top: 4px; max-width: 290px; line-height: 1.35; }
+
+    .stats-strip { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; width: 100%; margin: 11px 0; }
+    .stat-box { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 8px 5px; }
+    .stat-val { font-size: 16px; font-weight: 800; color: var(--ink); }
+    .stat-val.accent { color: var(--accent); }
+    .stat-lbl { font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--slate); }
+
+    .section-label {
+      width: 100%;
+      text-align: left;
+      font-size: 9px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--slate);
+      margin-bottom: 5px;
+    }
+
+    .class-grid, .chest-slots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; width: 100%; margin-bottom: 11px; }
+
+    .class-card {
+      background: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: 14px;
+      padding: 8px 4px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      cursor: pointer;
+    }
+    .class-card.selected { border-color: var(--accent); background: var(--accent-soft); }
+    .class-name { font-size: 11px; font-weight: 800; color: var(--ink); }
+    .class-perk { font-size: 9px; color: var(--slate); line-height: 1.2; text-align: center; }
+
+    .chest-slot {
+      background: var(--surface);
+      border: 1.5px dashed var(--border);
+      border-radius: 14px;
+      padding: 8px 4px;
+      min-height: 62px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      cursor: default;
+    }
+    .chest-slot.filled { border-style: solid; cursor: pointer; }
+    .chest-slot-label { font-size: 9px; font-weight: 800; text-transform: uppercase; color: var(--slate); }
+
+    .btn-primary {
+      width: 100%;
+      padding: 14px 18px;
+      border: none;
+      border-radius: 16px;
+      background: var(--ink);
+      color: var(--bg);
+      font-size: 14px;
+      font-weight: 900;
+      letter-spacing: 0.05em;
+      cursor: pointer;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
+    }
+    .btn-accent { background: var(--accent); color: #FFF; }
+    .btn-ghost {
+      width: 100%;
+      padding: 11px 14px;
+      margin-top: 8px;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      background: var(--surface);
+      color: var(--ink);
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    /* Colors Grid */
+    .color-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; width: 100%; }
+    .color-card {
+      background: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: 15px;
+      padding: 11px 10px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+    }
+    .color-card.selected { border-color: var(--ink); }
+    .color-name { font-size: 12px; font-weight: 800; color: var(--ink); }
+    .color-action {
+      font-size: 10px;
+      font-weight: 800;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: var(--bg);
+      color: var(--slate);
+      border: 1px solid var(--border);
+    }
+    .color-action.active { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+    .color-action.buy { background: var(--accent); color: #FFF; border-color: var(--accent); }
+
+    /* Farm & Shop */
+    .farm-card {
+      width: 100%;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 13px;
+      margin-bottom: 10px;
+      text-align: left;
+    }
+    .farm-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 7px; }
+    .farm-rate { font-size: 10px; font-weight: 700; color: var(--slate); }
+    .farm-pending { font-size: 22px; font-weight: 900; color: var(--accent); }
+    .cap-track { width: 100%; height: 7px; border-radius: 999px; background: var(--border); overflow: hidden; margin-bottom: 10px; }
+    .cap-fill { height: 100%; width: 0%; background: var(--accent); transition: width 0.25s; }
+    .btn-harvest {
+      width: 100%;
+      padding: 11px;
+      border: none;
+      border-radius: 12px;
+      background: var(--accent);
+      color: #FFF;
+      font-size: 12px;
+      font-weight: 800;
+      text-transform: uppercase;
+      cursor: pointer;
+    }
+    .btn-harvest:disabled { background: var(--border); color: var(--slate); cursor: default; }
+
+    .farm-garden {
+      margin-top: 9px;
+      padding: 8px;
+      border-radius: 12px;
+      background: var(--bg);
+      border: 1px dashed var(--border);
+      min-height: 46px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+
+    .relics-card {
+      width: 100%;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 10px 12px;
+      margin-bottom: 10px;
+      text-align: left;
+    }
+    .relics-grid { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+    .relic-pill {
+      font-size: 10px;
+      font-weight: 800;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--ink);
+    }
+
+    .shop-list { display: flex; flex-direction: column; gap: 7px; width: 100%; margin-bottom: 11px; }
+    .shop-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      padding: 10px 12px;
+      gap: 8px;
+      text-align: left;
+    }
+    .shop-name { font-size: 12px; font-weight: 800; color: var(--ink); }
+    .shop-desc { font-size: 10px; color: var(--slate); }
+    .shop-buy {
+      padding: 7px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--ink);
+      font-size: 11px;
+      font-weight: 800;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .shop-buy.affordable { background: var(--accent); border-color: var(--accent); color: #FFF; }
+    .shop-buy:disabled { opacity: 0.45; cursor: default; }
+
+    /* Arcade Card */
+    .arcade-card {
+      width: 100%;
+      background: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: 18px;
+      padding: 15px;
+      text-align: left;
+      margin: 10px 0 13px;
+    }
+    .arcade-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+    .arcade-badge {
+      font-size: 10px;
+      font-weight: 900;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .arcade-timer { font-size: 10px; font-weight: 800; color: var(--slate); }
+    .arcade-title { font-size: 20px; font-weight: 900; color: var(--ink); letter-spacing: -0.03em; }
+    .arcade-rules { font-size: 12px; color: var(--slate); margin-top: 4px; line-height: 1.4; }
+    .arcade-meta { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 11px; }
+    .arcade-stat { background: var(--bg); border: 1px solid var(--border); border-radius: 12px; padding: 8px 10px; }
+    .arcade-stat-val { font-size: 15px; font-weight: 900; color: var(--ink); }
+    .arcade-stat-lbl { font-size: 9px; font-weight: 700; color: var(--slate); text-transform: uppercase; }
+    .arcade-reward { margin-top: 10px; font-size: 11px; font-weight: 800; color: var(--accent); }
+    .arcade-reward.claimed { color: var(--slate); }
+
+    /* 5 Large Prominent Bottom Navigation Buttons with 60px + safe-area clearance */
+    .bottom-nav {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 6px;
+      width: 100%;
+      padding-top: 10px;
+      padding-bottom: 60px;
+      padding-bottom: calc(60px + env(safe-area-inset-bottom));
+      border-top: 1px solid var(--border);
+      margin-top: 8px;
+      flex-shrink: 0;
+    }
+
+    .nav-tab {
+      position: relative;
+      min-height: 48px;
+      border: 1.5px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      padding: 10px 4px;
+      border-radius: 14px;
+      font-size: 11px;
+      font-weight: 900;
+      text-transform: uppercase;
+      letter-spacing: 0.02em;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
+      transition: transform 0.12s ease, background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    }
+    .nav-tab:active { transform: scale(0.96); }
+    .nav-tab.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #FFFFFF;
+      box-shadow: 0 4px 12px var(--accent-soft);
+    }
+
+    .nav-badge {
+      position: absolute;
+      top: -4px;
+      right: -2px;
+      min-width: 16px;
+      height: 16px;
+      padding: 0 4px;
+      border-radius: 999px;
+      background: var(--ink);
+      color: #FFF;
+      font-size: 9px;
+      font-weight: 900;
+      display: none;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* Draft & Chest Modals */
+    .draft-cards { display: flex; flex-direction: column; gap: 10px; width: 100%; margin-top: 14px; }
+    .draft-card {
+      width: 100%;
+      text-align: left;
+      background: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: 16px;
+      padding: 12px 14px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      cursor: pointer;
+    }
+    .draft-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 11px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 18px;
+      font-weight: 900;
+      flex-shrink: 0;
+    }
+    .draft-title { font-size: 14px; font-weight: 800; color: var(--ink); }
+    .draft-desc { font-size: 11px; color: var(--slate); margin-top: 1px; }
+
+    #overlay-chest { z-index: 45; }
+    .chest-stage {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      padding: 16px 0;
+      cursor: pointer;
+    }
+    .chest-rarity-pill {
+      padding: 5px 14px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 900;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: #FFF;
+      margin-bottom: 16px;
+    }
+    .chest-big-wrap {
+      width: 136px;
+      height: 136px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 28px;
+      background: var(--surface);
+      border: 2px solid var(--border);
+    }
+    .chest-taps-counter { margin-top: 16px; font-size: 19px; font-weight: 900; color: var(--ink); }
+    .chest-upgrade-note { margin-top: 5px; font-size: 12px; font-weight: 700; color: var(--slate); min-height: 18px; }
+    .chest-rewards { display: flex; flex-direction: column; gap: 8px; width: 100%; margin: 14px 0; }
+    .reward-card {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      background: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: 15px;
+      padding: 11px 13px;
+      text-align: left;
+    }
+    .reward-icon {
+      width: 36px;
+      height: 36px;
+      border-radius: 11px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 16px;
+      font-weight: 900;
+      color: #FFF;
+      flex-shrink: 0;
+    }
+    .reward-title { font-size: 13px; font-weight: 800; color: var(--ink); }
+    .reward-sub { font-size: 11px; color: var(--slate); }
+
+    .badge-lvl {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      margin-bottom: 8px;
+    }
+  </style>
+</head>
+<body>
+  <div id="app-shell">
+    <canvas id="gameCanvas"></canvas>
+    <div id="toast"></div>
+
+    <!-- In-Game Minimal HUD -->
+    <div id="hud" class="hidden">
+      <div class="hud-row">
+        <div class="hud-score" id="hud-score">0m</div>
+        <div class="hud-meta">
+          <div class="pill accent"><span>◆</span><span id="hud-shard-val">0</span></div>
+          <div class="pill" id="hud-shield" style="display:none;"><span>⬡</span><span id="hud-shield-val">1</span></div>
+          <button class="icon-btn" id="btn-mute" aria-label="Toggle sound">
+            <svg id="icon-sound-on" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+            <svg id="icon-sound-off" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="display:none;"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+          </button>
+          <button class="icon-btn" id="btn-pause" aria-label="Pause">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="xp-track"><div class="xp-fill" id="hud-xp-fill"></div></div>
+      <div class="hud-sub">
+        <span id="hud-lvl">LVL 1</span>
+        <span id="hud-pulse-status">PULSE READY</span>
+      </div>
+      <div id="boss-hud">
+        <div class="boss-hud-top"><span id="boss-name">APEX SENTINEL</span><span id="boss-hp-text">10 / 10</span></div>
+        <div class="boss-hp-track"><div class="boss-hp-fill" id="boss-hp-fill"></div></div>
+      </div>
+    </div>
+
+    <!-- Main 5-Tab Overlay -->
+    <div id="overlay-menu" class="overlay">
+      <!-- TAB 1: COLORS -->
+      <div class="tab-pane top-align" id="pane-colors">
+        <div class="pane-header">
+          <div class="pane-title">Colors</div>
+          <div class="bank-pill">◆ <span id="colors-bank-val">0</span></div>
+        </div>
+        <div class="color-grid" id="color-grid"></div>
+      </div>
+
+      <!-- TAB 2: SHOP -->
+      <div class="tab-pane top-align" id="pane-shop">
+        <div class="pane-header">
+          <div class="pane-title">Shop</div>
+          <div class="bank-pill">◆ <span id="shop-bank-val">0</span></div>
+        </div>
+        <div class="relics-card">
+          <div class="section-label" style="margin-bottom:0;">Permanent Relic Perks</div>
+          <div class="relics-grid" id="relics-grid"></div>
+        </div>
+        <div class="section-label">Permanent Run Upgrades</div>
+        <div class="shop-list" id="shop-upgrades-list"></div>
+      </div>
+
+      <!-- TAB 3: CLIMB (Default Home) -->
+      <div class="tab-pane active" id="pane-climb">
+        <div class="brand-mark" id="brand-mark"></div>
+        <h1 id="menu-title">APEX</h1>
+        <p class="subtitle" id="menu-subtitle">Minimal vertical ascension. Bosses every 1,000m.</p>
+
+        <div class="stats-strip">
+          <div class="stat-box"><div class="stat-val" id="stat-best">0m</div><div class="stat-lbl">Best</div></div>
+          <div class="stat-box"><div class="stat-val" id="stat-last">0m</div><div class="stat-lbl">Last Run</div></div>
+          <div class="stat-box"><div class="stat-val accent" id="stat-bank">0</div><div class="stat-lbl">Shards ◆</div></div>
+        </div>
+
+        <div class="section-label">Starter Class</div>
+        <div class="class-grid" id="class-grid"></div>
+
+        <div class="section-label">Shard Chests (3 Slots)</div>
+        <div class="chest-slots" id="chest-slots-climb"></div>
+
+        <button class="btn-primary btn-accent" id="btn-play">PLAY CLIMB</button>
+      </div>
+
+      <!-- TAB 4: FARM -->
+      <div class="tab-pane top-align" id="pane-farm">
+        <div class="pane-header">
+          <div class="pane-title">Idle Farm</div>
+          <div class="bank-pill">◆ <span id="farm-bank-val">0</span></div>
+        </div>
+        <div class="farm-card">
+          <div class="farm-top">
+            <div>
+              <div class="farm-rate" id="farm-rate">0/min • Cap 0</div>
+              <div class="farm-pending" id="farm-pending">◆ 0</div>
+            </div>
+            <div class="farm-rate" id="farm-timer">00:00 / 2h</div>
+          </div>
+          <div class="cap-track"><div class="cap-fill" id="farm-cap-fill"></div></div>
+          <button class="btn-harvest" id="btn-harvest" disabled>Harvest Shards</button>
+          <div class="farm-garden" id="farm-garden"></div>
+        </div>
+        <div class="section-label">Idle Farm Nodes</div>
+        <div class="shop-list" id="shop-nodes-list"></div>
+      </div>
+
+      <!-- TAB 5: ARCADE -->
+      <div class="tab-pane" id="pane-arcade">
+        <div class="badge-lvl">48-Hour Rotation</div>
+        <h1 style="font-size:28px;">Arcade</h1>
+        <p class="subtitle">3 rotating 45-second geometric modes. Earn shards &amp; a cycle chest!</p>
+        <div class="arcade-card">
+          <div class="arcade-top">
+            <span class="arcade-badge" id="arcade-mode-tag">MODE 1 OF 3</span>
+            <span class="arcade-timer" id="arcade-countdown">Rotates in 00h 00m</span>
+          </div>
+          <div class="arcade-title" id="arcade-title">Gravity Flip</div>
+          <p class="arcade-rules" id="arcade-rules"></p>
+          <div class="arcade-meta">
+            <div class="arcade-stat">
+              <div class="arcade-stat-val" id="arcade-best">0</div>
+              <div class="arcade-stat-lbl">Personal Best</div>
+            </div>
+            <div class="arcade-stat">
+              <div class="arcade-stat-val" id="arcade-target">0</div>
+              <div class="arcade-stat-lbl">Chest Target</div>
+            </div>
+          </div>
+          <div class="arcade-reward" id="arcade-reward">Target Reward: 1 Free Chest + Shards</div>
+        </div>
+        <button class="btn-primary btn-accent" id="btn-play-arcade">PLAY ARCADE</button>
+      </div>
+
+      <!-- 5 Large Prominent Bottom Navigation Buttons with 60px + safe-area clearance -->
+      <nav class="bottom-nav" aria-label="Primary Navigation">
+        <button class="nav-tab" data-tab="colors">Colors</button>
+        <button class="nav-tab" data-tab="shop">Shop</button>
+        <button class="nav-tab active" data-tab="climb">Climb</button>
+        <button class="nav-tab" data-tab="farm">Farm<span class="nav-badge" id="farm-badge">0</span></button>
+        <button class="nav-tab" data-tab="arcade">Arcade</button>
+      </nav>
+    </div>
+
+    <!-- Tap-to-Upgrade Chest Modal -->
+    <div id="overlay-chest" class="overlay hidden">
+      <div class="tab-pane active">
+        <div class="chest-rarity-pill" id="chest-rarity-pill">COMMON</div>
+        <div class="chest-stage" id="chest-stage">
+          <div class="chest-big-wrap" id="chest-big-wrap"></div>
+          <div class="chest-taps-counter" id="chest-taps-counter">3 Taps Left</div>
+          <div class="chest-upgrade-note" id="chest-upgrade-note">Tap to upgrade rarity!</div>
+        </div>
+        <div class="chest-rewards" id="chest-rewards" style="display:none;"></div>
+        <button class="btn-primary btn-accent" id="btn-chest-done" style="display:none;">COLLECT</button>
+      </div>
+    </div>
+
+    <!-- Level-Up Draft Modal -->
+    <div id="overlay-draft" class="overlay hidden">
+      <div class="tab-pane active">
+        <div class="badge-lvl" id="draft-lvl-badge">LEVEL 2</div>
+        <h1 style="font-size:26px;" id="draft-title">Choose Upgrade</h1>
+        <p class="subtitle">Pick one boost for this run.</p>
+        <div class="draft-cards" id="draft-cards"></div>
+      </div>
+    </div>
+
+    <!-- Pause Modal -->
+    <div id="overlay-pause" class="overlay hidden">
+      <div class="tab-pane active">
+        <div class="badge-lvl">PAUSED</div>
+        <h1 style="font-size:28px; margin-bottom:18px;">Catch your breath</h1>
+        <button class="btn-primary" id="btn-resume">RESUME</button>
+        <button class="btn-ghost" id="btn-quit">END RUN</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Game Engine Script -->
+  <script src="./game.js"></script>
+</body>
+</html>
